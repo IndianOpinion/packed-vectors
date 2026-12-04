@@ -64,7 +64,9 @@ final class MemoryBudgetTest extends TestCase
     {
         $fetch = static function (int $after, int $limit): array {
             $page = [];
-            for ($id = $after + 1; $id <= min($after + $limit, self::RECORDS); $id++) {
+            // A synthetic table of ids 1 to RECORDS; the first call gets -1.
+            $first = max($after + 1, 1);
+            for ($id = $first; $id <= min($first + $limit - 1, self::RECORDS); $id++) {
                 $page[] = [$id, 0, self::vector($id)];
             }
 

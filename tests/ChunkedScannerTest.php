@@ -10,6 +10,7 @@ use IndianOpinion\PackedVectors\Exception\BudgetExceededException;
 use IndianOpinion\PackedVectors\Exception\DimensionMismatchException;
 use IndianOpinion\PackedVectors\Exception\InvalidArgumentException;
 use IndianOpinion\PackedVectors\Exception\InvalidVectorException;
+use IndianOpinion\PackedVectors\Format;
 use IndianOpinion\PackedVectors\Hit;
 use IndianOpinion\PackedVectors\Record;
 use IndianOpinion\PackedVectors\Scanner;
@@ -53,7 +54,7 @@ final class ChunkedScannerTest extends TestCase
         $calls = [];
         $scanner = new ChunkedScanner(self::table($rows, $calls), 4);
         $result = $scanner->top([1, 1, 1, 1], 5);
-        self::assertSame([[0, 400], [400, 400], [800, 400]], $calls);
+        self::assertSame([[-1, 400], [400, 400], [800, 400]], $calls);
         self::assertSame(1001, $result->report()->scanned());
         self::assertCount(5, $result->hits());
     }
@@ -63,7 +64,7 @@ final class ChunkedScannerTest extends TestCase
         $rows = self::randomRecords(800, 4, 51);
         $calls = [];
         (new ChunkedScanner(self::table($rows, $calls), 4))->top([1, 1, 1, 1], 5);
-        self::assertSame([[0, 400], [400, 400], [800, 400]], $calls);
+        self::assertSame([[-1, 400], [400, 400], [800, 400]], $calls);
     }
 
     public function testCustomPageSizeAndGeneratorPages(): void
@@ -112,6 +113,59 @@ final class ChunkedScannerTest extends TestCase
                 self::assertEqualsWithDelta($hit->score, $fallback[$i]->score, 1e-5);
             }
         }
+    }
+
+    /**
+     * Issue #6: a file the Builder accepts ranks the same through both
+     * scanners, at both ends of the id and ref range, id 0 included.
+     */
+    public function testBoundaryIdsRoundTripThroughBothScanners(): void
+    {
+        $max = Format::MAX_ID;
+        $rows = [
+            [0, 0, [1.0, 0.0, 0.0]],
+            [1, $max, [0.9, 0.1, 0.0]],
+            [2, 7, [0.0, 1.0, 0.0]],
+            [$max - 1, 0, [0.7, 0.0, 0.7]],
+            [$max, $max, [-1.0, 0.0, 0.0]],
+        ];
+        $path = $this->path();
+        $report = $this->buildFile($path, 3, $rows);
+        self::assertSame(5, $report->written());
+        self::assertSame(0, $report->skippedTotal());
+
+        foreach ([1, 3, 5] as $k) {
+            $variants = [new ScanOptions(), new ScanOptions(bestPerRef: true), new ScanOptions(minScore: 0.5)];
+            foreach ($variants as $options) {
+                $calls = [];
+                $packed = (new Scanner($path, $options))->top([1.0, 0.0, 0.0], $k)->hits();
+                $fallback = (new ChunkedScanner(self::table($rows, $calls), 3, $options, 2))
+                    ->top([1.0, 0.0, 0.0], $k)->hits();
+                self::assertSame(
+                    array_map(static fn (Hit $h): string => $h->id . '/' . $h->ref, $packed),
+                    array_map(static fn (Hit $h): string => $h->id . '/' . $h->ref, $fallback),
+                    sprintf('k=%d', $k)
+                );
+                foreach ($packed as $i => $hit) {
+                    self::assertEqualsWithDelta($hit->score, $fallback[$i]->score, 1e-5);
+                }
+                self::assertSame([[-1, 2], [1, 2], [$max - 1, 2]], $calls);
+            }
+        }
+
+        $calls = [];
+        $all = (new ChunkedScanner(self::table($rows, $calls), 3))->top([1.0, 0.0, 0.0], 5)->hits();
+        self::assertSame([0, 1, $max - 1, 2, $max], array_map(static fn (Hit $h): int => $h->id, $all));
+    }
+
+    /** Issue #6, as reported: a single id-0 row is ranked, not rejected. */
+    public function testIdZeroOnTheFirstPageIsRanked(): void
+    {
+        $fetch = static fn (int $afterId, int $limit): array => [[0, 1, [1.0, 0.0, 0.0]]];
+        $hits = (new ChunkedScanner($fetch, 3))->top([1.0, 0.0, 0.0], 5)->hits();
+        self::assertCount(1, $hits);
+        self::assertSame(0, $hits[0]->id);
+        self::assertSame(1, $hits[0]->ref);
     }
 
     public function testReportShape(): void
@@ -177,7 +231,8 @@ final class ChunkedScannerTest extends TestCase
             [
                 'repeats the last id' => static fn (int $after, int $limit): array => [[$after, 0, [1, 0]]],
                 'goes backwards' => static fn (int $after, int $limit): array => [[2, 0, [1, 0]], [1, 0, [1, 0]]],
-                'returns id 0' => static fn (int $after, int $limit): array => [[0, 0, [1, 0]]],
+                'negative id' => static fn (int $after, int $limit): array => [[-1, 0, [1, 0]]],
+                'id 0 after id 0' => static fn (int $after, int $limit): array => [[0, 0, [1, 0]], [0, 0, [1, 0]]],
                 'string id' => static fn (int $after, int $limit): array => [['5', 0, [1, 0]]],
                 'too many rows' => static fn (int $after, int $limit): array => [[1, 0, [1, 0]], [2, 0, [1, 0]]],
                 'not iterable' => static fn (int $after, int $limit): string => 'rows',

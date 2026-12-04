@@ -15,14 +15,18 @@ use IndianOpinion\PackedVectors\Internal\Vectors;
  * The fallback: ranks vectors the caller supplies page by page from its own
  * store, with the same checks, scoring and ordering as Scanner.
  *
- * The page callback receives the last id seen (0 at the start) and a page
- * size, and returns records with ids strictly greater than that id, in
- * ascending id order (keyset pagination). So the fallback can only rank
- * records whose id is 1 or more.
+ * The page callback receives the last id seen and a page size, and returns
+ * records with ids strictly greater than that id, in ascending id order
+ * (keyset pagination). Before any id has been seen the callback receives
+ * -1 (START_AFTER_ID), so `id > ?` includes id 0 and the fallback ranks the
+ * same ids, 0 to Format::MAX_ID, as the packed file.
  */
 final class ChunkedScanner
 {
     public const MAX_PAGE_SIZE = 100000;
+
+    /** The after-id passed for the first page: below the smallest valid id, 0. */
+    public const START_AFTER_ID = -1;
 
     /** @var callable(int, int): iterable<mixed> */
     private $fetchPage;
@@ -81,7 +85,7 @@ final class ChunkedScanner
         $checkEvery = Scanner::budgetCheckInterval($dim);
         $scanned = 0;
         $skipped = 0;
-        $after = 0;
+        $after = self::START_AFTER_ID;
 
         while (true) {
             $page = ($this->fetchPage)($after, $this->pageSize);

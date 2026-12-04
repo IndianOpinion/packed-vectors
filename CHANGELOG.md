@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `ChunkedScanner` now ranks a record with id 0, so a corpus the `Builder`
+  accepts ranks the same through the fallback as through `Scanner`. Before,
+  an id-0 row made the fallback throw `InvalidArgumentException` (#6).
+
+### Changed
+
+- The page callback's first call now receives an after-id of -1
+  (`ChunkedScanner::START_AFTER_ID`) instead of 0. Callbacks that query
+  `id > ?` need no change and now include id 0. A callback that computes ids
+  from the after-id, or treats 0 as "first page", must allow for -1.
+
 ## [0.1.0] - 2026-11-14
 
 ### Added

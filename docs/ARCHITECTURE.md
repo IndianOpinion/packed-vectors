@@ -272,7 +272,9 @@ as final. Everything else is final.
 
 ### D17. Fallback contract details
 
-Ids must be integers above the last id, so the fallback cannot rank id 0. A
+Ids must be integers above the last id. The first page asks for ids above
+-1 (`START_AFTER_ID`), so the fallback ranks id 0 like the packed scan does;
+version 0.1.0 started at 0 and could not (issue #6). A
 non-integer id, a non-increasing id or a page longer than the limit is an
 `InvalidArgumentException`. Rows with the wrong length, a non-numeric,
 non-finite or out-of-range value, a zero norm, a bad ref, or a non-array
