@@ -28,22 +28,22 @@ This project came out of the work on indianopinion.org and is written from scrat
 
 ## Install
 
-With Composer. The package is not on Packagist yet (the listing is pending), so add the GitHub repository first, then require it:
+With Composer. The package is not on Packagist yet (the listing is pending), so tell Composer where it lives first, then require it:
 
 ```sh
-composer config repositories.packed-vectors vcs https://github.com/IndianOpinion/packed-vectors
+composer config repositories.packed-vectors '{"type": "vcs", "url": "https://github.com/IndianOpinion/packed-vectors", "no-api": true}'
 composer require indianopinion/packed-vectors
 ```
 
-The first command adds this to your `composer.json`, if you prefer to edit it by hand:
+The first command adds this to your `composer.json`, if you prefer to edit it by hand (Composer 2.11 also writes `"name": "packed-vectors"` into the entry, which changes nothing):
 
 ```json
 "repositories": [
-    {"type": "vcs", "url": "https://github.com/IndianOpinion/packed-vectors"}
+    {"type": "vcs", "url": "https://github.com/IndianOpinion/packed-vectors", "no-api": true}
 ]
 ```
 
-Composer reads a GitHub `vcs` repository through the GitHub API, which allows 60 anonymous requests an hour. If it stops with a 403, a rate-limit message or `Permission denied (publickey)`, add `"no-api": true` to the entry so Composer clones over HTTPS instead, or give Composer a GitHub token. Once the package is on Packagist the `repositories` entry is no longer needed; leaving it in does no harm.
+`"no-api": true` makes Composer read the repository with git over HTTPS instead of the GitHub API, so no GitHub token is needed; the machine running Composer needs `git`. Without it, Composer reads every branch and tag through the API, which allows 60 anonymous requests an hour, so on shared machines and CI runners the install often stops with a 403, a rate-limit message or `Permission denied (publickey)`. If Composer has a GitHub token, the plain form `composer config repositories.packed-vectors vcs https://github.com/IndianOpinion/packed-vectors` works too. Once the package is on Packagist the `repositories` entry can be removed; while it is there, Composer still reads the repository on every update.
 
 Without Composer, download a release and require the bootstrap file once. It registers an autoloader for the `IndianOpinion\PackedVectors` namespace and refuses to load on a 32-bit PHP build:
 
