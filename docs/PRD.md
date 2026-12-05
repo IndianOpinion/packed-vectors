@@ -134,7 +134,7 @@ Cases:
 
 ### 4.5 Fallback chunked scan
 
-47. A fallback scanner ranks vectors that the caller supplies page by page from its own store. The caller passes a page callback that receives the last id seen (0 at the start) and a page size, and returns a list of records (id, ref, vector) with ids strictly greater than the last id, in ascending id order. This is keyset pagination; the README explains why `OFFSET` pagination is not used (it slows down with depth and can skip or repeat rows while the table changes).
+47. A fallback scanner ranks vectors that the caller supplies page by page from its own store. The caller passes a page callback that receives the last id seen (0 at the start by default; -1 when the caller opts in so that id 0, a valid id in the format, is included; a record with id 0 returned first is accepted either way) and a page size, and returns a list of records (id, ref, vector) with ids strictly greater than the last id, in ascending id order. This is keyset pagination; the README explains why `OFFSET` pagination is not used (it slows down with depth and can skip or repeat rows while the table changes).
 48. The fallback stops when a page returns fewer records than the page size. Default page size: 400.
 49. The fallback applies the same query checks (cases 30 to 32), the same scoring, the same top-k, minimum score and best-per-ref rules, and returns the same result shape, so a caller can switch between the two without changing its ranking.
 50. A record from the caller's store with the wrong length, non-finite values or a zero norm is skipped and counted in the report. It never stops the scan and never raises a dimension-mismatch error, because one bad row in a table must not take the feature down. A vector given as a JSON string is not accepted; the caller decodes it.
@@ -385,7 +385,7 @@ Each test names the cases it covers.
 43. (44) Scanning a file in a read-only directory works and leaves the directory listing unchanged.
 44. (45) `info()` on a valid file returns the header fields and does not read past byte 40 (stream wrapper counts bytes).
 45. (46) `verify()` passes a good file and reports a bad payload checksum and a stored NaN (written by hand) as failures.
-46. (47, 48) The fallback over an in-memory table of 1,001 records with page size 400 calls the page callback three times with after-ids 0, 400 and 800 (for sequential ids) and stops.
+46. (47, 48) The fallback over an in-memory table of 1,001 records with page size 400 calls the page callback three times with after-ids 0, 400 and 800 (for sequential ids from 1) and stops. With the opt-in start of -1, a file built with ids 0, 1, 2, 4,294,967,294 and 4,294,967,295 ranks identically through the packed scan and the fallback.
 47. (49) The fallback and the packed scan return identical hits (ids, refs and scores within 1e-5) for the same records and query, with and without best-per-ref and minimum score.
 48. (50) The fallback skips a wrong-length row, a NaN row, a zero row and a JSON string row, counts four skipped, and still returns the right hits.
 49. (51) Fallback peak memory over 100,000 generated records is bounded by one page plus top-k (section 9).

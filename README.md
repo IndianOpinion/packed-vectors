@@ -53,7 +53,7 @@ $dim  = 512;
 // A background job rebuilds the file from your source of truth.
 // Each record is [int $id, int $ref, list<float> $vector], or a Record.
 $records = (function () use ($pdo): Generator {
-    $last = 0;
+    $last = -1;   // below the smallest id, so a row with id 0 is included
     $stmt = $pdo->prepare('SELECT id, doc_id, embedding FROM chunks WHERE id > ? ORDER BY id LIMIT 500');
     do {
         $stmt->execute([$last]);
@@ -185,7 +185,9 @@ $fetchPage = function (int $afterId, int $limit) use ($pdo): array {
 $result = (new ChunkedScanner($fetchPage, 512))->top($query, 10);
 ```
 
-- The callback gets the last id seen (0 at the start) and the page size, and returns records with ids strictly greater, in ascending id order. So ids must be 1 or more.
+- The callback gets the last id seen and the page size, and returns records with ids strictly greater, in ascending id order. The first call gets 0, as in 0.1.0.
+- If your table can hold id 0, pass `ChunkedScanner::START_INCLUDING_ID_ZERO` as the fifth argument: `new ChunkedScanner($fetchPage, 512, null, 400, ChunkedScanner::START_INCLUDING_ID_ZERO)`. The first call then gets -1, so `WHERE id > ?` includes id 0 and the fallback ranks the same ids, 0 to 4,294,967,295, as a packed file. Check your callback first: one that binds the after-id as unsigned (for example `CAST(? AS UNSIGNED)`) or uses it as an offset must handle -1.
+- With the default start, a record with id 0 that your callback returns first (for example from `WHERE id >= ?` on the first call) is ranked too; a `WHERE id > ?` callback never returns it, so without the opt-in an id-0 row is left out of the fallback's ranking.
 - This is keyset pagination, not `OFFSET`: offset pages get slower with depth and skip or repeat rows when the table changes underneath.
 - Never fetch every vector in one result set. The driver buffer and the returned array each hold a full copy.
 - Decode JSON yourself. A string vector is skipped, as is a row with the wrong length, a non-finite value or a zero norm; `report()->skipped()` counts them. One bad row never takes the feature down.

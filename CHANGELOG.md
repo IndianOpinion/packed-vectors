@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `ChunkedScanner` no longer throws on a record with id 0: an id-0 record
+  returned first in a scan is ranked, as `Scanner` ranks it. The first call's
+  after-id is still 0 by default, so existing callbacks are unchanged (#6).
+
+### Added
+
+- `ChunkedScanner` takes an optional fifth argument, `startAfterId`:
+  `ChunkedScanner::START_INCLUDING_ID_ZERO` (-1) makes the first call ask for
+  ids above -1, so a `WHERE id > ?` callback includes id 0 and a corpus the
+  `Builder` accepts ranks the same through both scanners. The default,
+  `DEFAULT_START_AFTER_ID` (0), keeps the 0.1.0 behaviour (#6).
+
 ## [0.1.0] - 2026-11-14
 
 ### Added
