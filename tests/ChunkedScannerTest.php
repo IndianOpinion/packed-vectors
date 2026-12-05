@@ -54,7 +54,7 @@ final class ChunkedScannerTest extends TestCase
         $calls = [];
         $scanner = new ChunkedScanner(self::table($rows, $calls), 4);
         $result = $scanner->top([1, 1, 1, 1], 5);
-        self::assertSame([[-1, 400], [400, 400], [800, 400]], $calls);
+        self::assertSame([[0, 400], [400, 400], [800, 400]], $calls);
         self::assertSame(1001, $result->report()->scanned());
         self::assertCount(5, $result->hits());
     }
@@ -64,7 +64,7 @@ final class ChunkedScannerTest extends TestCase
         $rows = self::randomRecords(800, 4, 51);
         $calls = [];
         (new ChunkedScanner(self::table($rows, $calls), 4))->top([1, 1, 1, 1], 5);
-        self::assertSame([[-1, 400], [400, 400], [800, 400]], $calls);
+        self::assertSame([[0, 400], [400, 400], [800, 400]], $calls);
     }
 
     public function testCustomPageSizeAndGeneratorPages(): void
@@ -116,8 +116,9 @@ final class ChunkedScannerTest extends TestCase
     }
 
     /**
-     * Issue #6: a file the Builder accepts ranks the same through both
-     * scanners, at both ends of the id and ref range, id 0 included.
+     * Issue #6: with the opt-in start id, a file the Builder accepts ranks the
+     * same through both scanners, at both ends of the id and ref range, id 0
+     * included, for a callback that queries `id > ?`.
      */
     public function testBoundaryIdsRoundTripThroughBothScanners(): void
     {
@@ -139,8 +140,13 @@ final class ChunkedScannerTest extends TestCase
             foreach ($variants as $options) {
                 $calls = [];
                 $packed = (new Scanner($path, $options))->top([1.0, 0.0, 0.0], $k)->hits();
-                $fallback = (new ChunkedScanner(self::table($rows, $calls), 3, $options, 2))
-                    ->top([1.0, 0.0, 0.0], $k)->hits();
+                $fallback = (new ChunkedScanner(
+                    self::table($rows, $calls),
+                    3,
+                    $options,
+                    2,
+                    ChunkedScanner::START_INCLUDING_ID_ZERO
+                ))->top([1.0, 0.0, 0.0], $k)->hits();
                 self::assertSame(
                     array_map(static fn (Hit $h): string => $h->id . '/' . $h->ref, $packed),
                     array_map(static fn (Hit $h): string => $h->id . '/' . $h->ref, $fallback),
@@ -149,23 +155,98 @@ final class ChunkedScannerTest extends TestCase
                 foreach ($packed as $i => $hit) {
                     self::assertEqualsWithDelta($hit->score, $fallback[$i]->score, 1e-5);
                 }
-                self::assertSame([[-1, 2], [1, 2], [$max - 1, 2]], $calls);
             }
         }
 
         $calls = [];
-        $all = (new ChunkedScanner(self::table($rows, $calls), 3))->top([1.0, 0.0, 0.0], 5)->hits();
+        $all = (new ChunkedScanner(self::table($rows, $calls), 3, null, 2, ChunkedScanner::START_INCLUDING_ID_ZERO))
+            ->top([1.0, 0.0, 0.0], 5)->hits();
         self::assertSame([0, 1, $max - 1, 2, $max], array_map(static fn (Hit $h): int => $h->id, $all));
+        self::assertSame([[-1, 2], [1, 2], [$max - 1, 2]], $calls);
     }
 
-    /** Issue #6, as reported: a single id-0 row is ranked, not rejected. */
+    /**
+     * By default the first call still gets 0, as in 0.1.0, so callbacks that
+     * use the after-id as an offset or cast it to an unsigned type keep working.
+     */
+    public function testDefaultFirstAfterIdIsStillZero(): void
+    {
+        $rows = self::randomRecords(5, 3, 7);
+        $offsetCalls = [];
+        $byOffset = static function (int $afterId, int $limit) use ($rows, &$offsetCalls): array {
+            $offsetCalls[] = $afterId;
+            return array_slice($rows, $afterId, $limit);
+        };
+        $result = (new ChunkedScanner($byOffset, 3, null, 2))->top([1.0, 0.0, 0.0], 5);
+        self::assertSame(0, $offsetCalls[0]);
+        self::assertSame(5, $result->report()->scanned());
+        self::assertSame(0, ChunkedScanner::DEFAULT_START_AFTER_ID);
+    }
+
+    /**
+     * What remains of issue #6 without the opt-in: a `WHERE id > ?` callback
+     * never returns id 0 with the default start of 0, so the fallback leaves it
+     * out while Scanner ranks it. Pinned so the README statement stays true.
+     */
+    public function testDefaultStartWithIdGreaterThanCallbackLeavesIdZeroOut(): void
+    {
+        $rows = [[0, 0, [1.0, 0.0, 0.0]], [1, 1, [0.0, 1.0, 0.0]]];
+        $calls = [];
+        $hits = (new ChunkedScanner(self::table($rows, $calls), 3))->top([1.0, 0.0, 0.0], 5)->hits();
+        self::assertSame([1], array_map(static fn (Hit $h): int => $h->id, $hits));
+        self::assertSame([[0, 400]], $calls);
+    }
+
+    /** Issue #6, as reported: a single id-0 row on the first page is ranked, not rejected. */
     public function testIdZeroOnTheFirstPageIsRanked(): void
     {
-        $fetch = static fn (int $afterId, int $limit): array => [[0, 1, [1.0, 0.0, 0.0]]];
+        $calls = [];
+        $fetch = static function (int $afterId, int $limit) use (&$calls): array {
+            $calls[] = $afterId;
+            return [[0, 1, [1.0, 0.0, 0.0]]];
+        };
         $hits = (new ChunkedScanner($fetch, 3))->top([1.0, 0.0, 0.0], 5)->hits();
+        self::assertSame([0], $calls, 'the default cursor is unchanged');
         self::assertCount(1, $hits);
         self::assertSame(0, $hits[0]->id);
         self::assertSame(1, $hits[0]->ref);
+    }
+
+    /** Issue #6: a callback that answers `id >= ?` for 0 includes id 0 without opting in. */
+    public function testIdZeroThenHigherIdsWithTheDefaultStart(): void
+    {
+        $rows = [[0, 0, [1.0, 0.0, 0.0]], [1, 1, [0.0, 1.0, 0.0]], [2, 2, [0.0, 0.0, 1.0]]];
+        $calls = [];
+        $fetch = static function (int $afterId, int $limit) use ($rows, &$calls): array {
+            $calls[] = [$afterId, $limit];
+            $page = [];
+            // `WHERE id >= ?` on the first call, `WHERE id > ?` after it.
+            $firstCall = count($calls) === 1;
+            foreach ($rows as $row) {
+                if ($firstCall ? $row[0] >= $afterId : $row[0] > $afterId) {
+                    $page[] = $row;
+                    if (count($page) === $limit) {
+                        break;
+                    }
+                }
+            }
+            return $page;
+        };
+        $hits = (new ChunkedScanner($fetch, 3, null, 2))->top([1.0, 0.0, 0.0], 5)->hits();
+        self::assertSame([0, 1, 2], array_map(static fn (Hit $h): int => $h->id, $hits));
+        self::assertSame([[0, 2], [1, 2]], $calls);
+    }
+
+    public function testStartAfterIdMustBeMinusOneOrZero(): void
+    {
+        foreach ([-2, 1, 400] as $bad) {
+            try {
+                new ChunkedScanner(static fn (int $a, int $l): array => [], 3, null, 400, $bad);
+                self::fail(sprintf('startAfterId %d was accepted', $bad));
+            } catch (InvalidArgumentException $e) {
+                self::assertStringContainsString('startAfterId', $e->getMessage());
+            }
+        }
     }
 
     public function testReportShape(): void
@@ -229,10 +310,16 @@ final class ChunkedScannerTest extends TestCase
     {
         foreach (
             [
-                'repeats the last id' => static fn (int $after, int $limit): array => [[$after, 0, [1, 0]]],
+                // Echoing the after-id itself on the first call is no longer an
+                // error: 0 is a valid first id (issue #6). A repeat within the scan is.
+                'repeats the last id' => static fn (int $after, int $limit): array => [
+                    [$after + 1, 0, [1, 0]],
+                    [$after + 1, 0, [1, 0]],
+                ],
                 'goes backwards' => static fn (int $after, int $limit): array => [[2, 0, [1, 0]], [1, 0, [1, 0]]],
                 'negative id' => static fn (int $after, int $limit): array => [[-1, 0, [1, 0]]],
                 'id 0 after id 0' => static fn (int $after, int $limit): array => [[0, 0, [1, 0]], [0, 0, [1, 0]]],
+                'id 0 after id 1' => static fn (int $after, int $limit): array => [[1, 0, [1, 0]], [0, 0, [1, 0]]],
                 'string id' => static fn (int $after, int $limit): array => [['5', 0, [1, 0]]],
                 'too many rows' => static fn (int $after, int $limit): array => [[1, 0, [1, 0]], [2, 0, [1, 0]]],
                 'not iterable' => static fn (int $after, int $limit): string => 'rows',

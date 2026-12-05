@@ -273,8 +273,13 @@ as final. Everything else is final.
 ### D17. Fallback contract details
 
 Ids must be integers above the last id. The first page asks for ids above
--1 (`START_AFTER_ID`), so the fallback ranks id 0 like the packed scan does;
-version 0.1.0 started at 0 and could not (issue #6). A
+0 by default, as in 0.1.0, so existing callbacks see the same arguments. A
+caller whose table holds id 0 opts in with `START_INCLUDING_ID_ZERO`, and
+the first page asks for ids above -1. Either way id 0 as the first record of
+a scan is accepted, so a callback that returns it is ranked (issue #6;
+0.1.0 rejected it). Making -1 the default would break callbacks that use the
+after-id as an offset or bind it as unsigned, so it is left to a major
+release. A
 non-integer id, a non-increasing id or a page longer than the limit is an
 `InvalidArgumentException`. Rows with the wrong length, a non-numeric,
 non-finite or out-of-range value, a zero norm, a bad ref, or a non-array
