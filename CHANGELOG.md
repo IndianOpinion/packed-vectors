@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- README: the Composer install now adds the GitHub repository as a `vcs`
+  source with `"no-api": true` before `composer require`, because the
+  package is not on Packagist yet; with `no-api` no GitHub token is needed
+  (#4).
+
 ## [0.1.0] - 2026-11-14
 
 ### Added
