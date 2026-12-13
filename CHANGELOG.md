@@ -11,6 +11,10 @@ All notable changes to this project are documented here. The format follows
 - `ChunkedScanner` no longer throws on a record with id 0: an id-0 record
   returned first in a scan is ranked, as `Scanner` ranks it. The first call's
   after-id is still 0 by default, so existing callbacks are unchanged (#6).
+- README: the Composer install now adds the GitHub repository as a `vcs`
+  source with `"no-api": true` before `composer require`, because the
+  package is not on Packagist yet; with `no-api` no GitHub token is needed
+  (#4).
 
 ### Added
 
